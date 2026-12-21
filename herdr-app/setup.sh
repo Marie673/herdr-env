@@ -4,7 +4,7 @@
 #   - mods/herdr-env-marks : 外部待ち ⏳ / 要返答 💬 のカード（herdr-wait と Claude hooks のラベルを読む）
 #   - mods/agents-env      : 選んでいる Space の agent だけを出す agents 一覧（agents-env.py が標準の agents から作る）
 #   - mods/spaces-env      : 各行の右端にその Space の agent の状態を出す Spaces 一覧（spaces-env.py が標準の spaces から作る）
-#   - layouts/herdr-env    : 標準の main を複製し、Spaces / Agents 欄を差し替え、サイドバー下にカードを浮かべたもの
+#   - layouts/herdr-env    : 標準の main を複製し、Spaces / Agents 欄を差し替え、Agents の下に待ちの欄を足したもの
 #   - mods/issues-env      : 右パネル（Files / Changes のスタック）の Issues。今の Space のリポジトリの issue / PR 一覧と詳細、
 #                            着手（gwt --task）。データは TUI の issue-board と同じスクリプト（install.sh が置く）
 #   - mods/tabs-env        : タブバーに Issues のボタンを足す複製（tabs-env.py が標準の tabs から作る）
@@ -102,8 +102,12 @@ jq '
       | (if .id == "tabs" and .content.mod? == "tabs" then .content.mod = "tabs-env" else . end)
       | (if .id == "panel-body" then .children = ((.children // []) | map(select(.id != "issues"))
            + [{id: "issues", type: "block", content: {mod: "issues-env"}}]) else . end)
-      | (if .id == "sidebar-lists" then .floating = ((.floating // []) | map(select(.id != "herdr-env-marks" and .id != "issue-board-env"))
-           + [{id: "herdr-env-marks", content: {mod: "herdr-env-marks"}, edge: "bottom", align: "center"}]) else . end)
+      | (if .id == "sidebar-lists" then
+           .floating = ((.floating // []) | map(select(.id != "herdr-env-marks" and .id != "issue-board-env")))
+           | (if (.floating | length) == 0 then del(.floating) else . end)
+           | .children = ((.children // []) | map(select(.id != "herdr-env-marks"))
+               + [{id: "herdr-env-marks", type: "block", content: {mod: "herdr-env-marks"}, size: {weight: 0.6}, min: 72}])
+         else . end)
       | (if has("children") then .children |= map(fix) else . end)
     else . end;
   fix' --argjson usage "$([ "$USAGE" = 1 ] && echo true || echo false)" "$L" > "$L.tmp" && mv "$L.tmp" "$L"

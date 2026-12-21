@@ -5,7 +5,7 @@
 //   herdr-env.wait  = 待ちのラベル / herdr-env.since = 開始 epoch / herdr-env.pid = 結びついた PID
 // GUI の agents 一覧は idle / done としか言えないので、「もう用は無い」と「外部の返事待ち」
 // 「人間の返事待ち」を見分けられるよう、印のある agent だけをここに並べる。
-// 印が無いときは何も描かない（浮かせて置くと、空のときは消える）。
+// サイドバーの Spaces / Agents に続く欄として置く。印が無いときは「待っているものはありません」と出す。
 //
 // その下に、Claude のアカウントごとの上限の残り（5h / 7d）を出す。claude-account が statusLine から
 // 各ターミナルに付けるラベルを読む: herdr-env.acct_id / herdr-env.acct（表示名）/ herdr-env.lim / herdr-env.lim_at。
@@ -22,7 +22,7 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { terminals, agents, theme, run, exec, checking, nextCommand, focused, notify, home, readTextFile } from "herdr";
+import { terminals, agents, theme, run, exec, checking, nextCommand, focused, notify, home, readTextFile, layout } from "herdr";
 
 const TTL = 6 * 3600; // herdr-wait と同じ。消し忘れても居座らない
 
@@ -157,9 +157,10 @@ export default class HerdrEnvMarks extends View {
   render(_cx) {
     const list = this.marks();
     const usage = this.usageElsewhere === false ? this.usage() : [];
-    if (!list.length && !usage.length) return div();
     const t = theme();
     const now = Date.now() / 1000;
+    // サイドバーを細くしたときは Spaces / Agents と同じく中身を出さない
+    if ((findNode(layout(), "sidebar")?.size?.px ?? Infinity) < 160) return div().size_full().bg(t.chrome).border_t(1).border_color(t.border);
     // 残りの少ない方で色を決める（20% 以下は赤、50% 以下は黄）
     const tone = (lim) => {
       const low = Math.min(...[...lim.matchAll(/(\d+)%/g)].map((m) => Number(m[1])));
@@ -167,31 +168,53 @@ export default class HerdrEnvMarks extends View {
     };
     const usageRows = usage.map((u) => h_flex()
       .id(`usage-${u.id}`)
-      .px(10)
-      .h(22)
+      .px(8)
+      .h(24)
+      .flex_none()
       .gap(8)
       .items_center()
       .text_size(11.5)
       .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(u.name))
       .child(div().flex_none().text_color(tone(u.lim)).child(u.lim)));
+    const markRows = list.map((m) => h_flex()
+      .id(`mark-${m.address}`)
+      .px(8)
+      .h(30)
+      .flex_none()
+      .gap(8)
+      .items_center()
+      .rounded(8)
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .on_click(() => m.pane ? run("pane.focus", { pane: m.pane }) : run("terminal.peek", { terminal: m.address }))
+      .child(div().flex_none().max_w(120).truncate().px(6).h(18).rounded(5).flex().items_center()
+        .bg((m.human ? t.blocked : t.working) + "26").text_size(11).font_semibold()
+        .text_color(m.human ? t.blocked : t.working).child(m.text))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(m.where))
+      .child(div().flex_none().text_size(11).text_color(t.dim).child(elapsed(now - m.since))));
+    const asks = list.filter((m) => m.human).length;
+    // Spaces / Agents と同じ見た目の欄にする（見出し、上の区切り線、スクロール）
     return v_flex()
-      .w(244)
-      .py(4)
-      .gap(1)
-      .text_size(12)
-      .children(usageRows)
-      .children(list.map((m) => h_flex()
-        .id(`mark-${m.address}`)
-        .px(10)
-        .h(26)
-        .gap(8)
-        .items_center()
-        .rounded(6)
-        .cursor_pointer()
-        .hover((s) => s.bg(t.hover))
-        .on_click(() => m.pane ? run("pane.focus", { pane: m.pane }) : run("terminal.peek", { terminal: m.address }))
-        .child(div().flex_none().max_w(130).truncate().text_color(m.human ? t.blocked : t.working).child(m.text))
-        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(m.where))
-        .child(div().flex_none().text_size(11).text_color(t.dim).child(elapsed(now - m.since)))));
+      .size_full()
+      .min_h(0)
+      .bg(t.chrome)
+      .border_t(1)
+      .border_color(t.border)
+      .text_size(13)
+      .child(h_flex().px(16).h(41).pt(14).pb(5).flex_none().items_center().gap(6)
+        .child(div().text_size(11.5).font_medium().text_color(t.dim).child("待ち"))
+        .when(asks > 0, (el) => el.child(div().text_size(11).font_semibold().text_color(t.blocked).child(`要返答 ${asks}`)))
+        .when(list.length - asks > 0, (el) => el.child(div().text_size(11).text_color(t.working).child(`外部待ち ${list.length - asks}`))))
+      .child(v_flex().id("marks-list").flex_1().min_h(0).px(8).overflow_y_scrollbar()
+        .when(!list.length, (el) => el.child(div().px(8).h(24).flex_none().text_size(12).text_color(t.dim).child("待っているものはありません")))
+        .children(markRows)
+        .when(usageRows.length > 0, (el) => el.child(div().h(6).flex_none()).children(usageRows)));
   }
+}
+
+function findNode(n, id) {
+  if (!n || typeof n !== "object") return null;
+  if (n.id === id) return n;
+  for (const c of n.children ?? []) { const r = findNode(c, id); if (r) return r; }
+  return null;
 }
