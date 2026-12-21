@@ -10,6 +10,7 @@
 #   - mods/tabs-env        : タブバーに Issues のボタンを足す複製（tabs-env.py が標準の tabs から作る）
 #   - mods/workspace-status-env : （--usage-bar のときだけ）下部のステータスバーに Claude / Antigravity / Codex / Gemini の
 #                            利用量を出す。データは ~/.config/herdr/bin/ai-usage-collect.py（install.sh が置く）。
+#                            左に GCP の認証が切れるまでの時間も出す（~/.config/herdr/bin/gcp-auth-status.py）。
 #                            一度入れたら、以後 --usage-bar なしで流しても入れ直す（やめるときは --no-usage-bar）
 #   - keys.json            : cmd+shift+a で agents の範囲（この Space / 全部）、cmd+shift+i で右パネルの Issues を出し入れする。
 #                            cmd+shift+u で Claude のアカウントを選ぶ（起動 / この会話を別アカウントで続ける）、

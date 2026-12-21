@@ -7,6 +7,10 @@
 // データは ~/.config/herdr/bin/ai-usage-collect.py（各ツールのキャッシュを読む）と、
 // claude-account が hc のラベル herdr-env.lim に書く Claude の残り（集計に無いアカウントだけ）から。
 // 残り（% left）は多いほど安全。50% 以下は黄、20% 以下は赤。
+//
+// 左には GCP（gcloud）の認証がいつ切れるかも出す（~/.config/herdr/bin/gcp-auth-status.py）。
+// 組織の「再認証の頻度」で、ログインから決まった時間が過ぎると切れる（リフレッシュでは延びない）ので、
+// 残り時間を出し、切れる前と切れたときに通知する。押すと詳細とログインのボタン。
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -26,6 +30,7 @@ import {
   closeOverlay,
   checking,
   nextCommand,
+  notify,
 } from "herdr";
 
 const TTL = 6 * 3600;
@@ -99,6 +104,23 @@ function bar(t, pct, w, h) {
     .when(fill > 0, (el) => el.child(div().w(fill).h(h).rounded(h / 2).bg(c)));
 }
 
+// GCP の状態の色: 有効 = 緑、残り少ない = 黄、切れた = 赤、確認できない = 薄く
+function gcpTone(t, state) {
+  return { ok: t.ansi2, warn: t.ansi3, expired: t.ansi1 }[state] ?? t.dim;
+}
+
+// 新しいタブでログインし直す。ログインシェルで打つので、login_command にはエイリアスも書ける
+function gcpLogin(g) {
+  const cmd = g?.login_command || "gcloud auth login --update-adc";
+  const shell = g?.shell || "/bin/zsh";
+  run("terminal.open", {
+    // 終わるとそのタブはシェルに戻る（結果はそのまま見える）
+    argv: [shell, "-lic", cmd],
+    folder: home(),
+    place: "tab",
+  });
+}
+
 // 画面に出す単位（Claude はアカウントごと、ほかはツールごと）に並べ直す
 function blocks(m) {
   const out = [];
@@ -153,22 +175,65 @@ export default class WorkspaceStatusEnv extends View {
   init(_props, cx) {
     // ポップアップ / ペインは別のインスタンス。集計を待たずに出せるよう、バーが持っている値を受け取る
     this.disk = props()?.disk ?? null;
+    this.gcp = props()?.gcpData ?? null;
     this.loading = false;
+    this.gcpLoading = false;
     if (checking()) return;
+    if (props()?.gcp) {
+      // GCP の詳細のポップアップは GCP だけ取り直す
+      this.refreshGcp(cx);
+      cx.timer.every(REFRESH_MS, (cx) => this.refreshGcp(cx));
+      return;
+    }
     this.refresh(cx);
-    cx.timer.every(REFRESH_MS, (cx) => this.refresh(cx));
+    this.refreshGcp(cx);
+    cx.timer.every(REFRESH_MS, (cx) => { this.refresh(cx); this.refreshGcp(cx); });
     // キー / herdr-app do から: workspace-status-env.usage で詳細を開く（もう一度で閉じる）
+    // workspace-status-env.gcp で GCP の詳細、workspace-status-env.gcp-login でログインし直す（通知を押したときも）
     if (!props()?.detail) {
       cx.spawn(async (cx) => {
         for (;;) {
           const c = await nextCommand();
           if (c === "usage") {
             if (this.overlay) { closeOverlay(this.overlay); this.overlay = null; } else this.openDetail();
+          } else if (c === "gcp") {
+            if (this.gcpOverlay) { closeOverlay(this.gcpOverlay); this.gcpOverlay = null; } else this.openGcp();
+          } else if (c === "gcp-login") {
+            gcpLogin(this.gcp);
           }
           cx.notify();
         }
       });
     }
+  }
+
+  // GCP の認証の状態。バー（detail でないもの）だけが通知を出す（同じ通知はスクリプトが1回にまとめる）
+  refreshGcp(cx, check = false) {
+    if (this.gcpLoading) return;
+    this.gcpLoading = true;
+    const script = `${home()}/.config/herdr/bin/gcp-auth-status.py`;
+    const args = [script, "--json"];
+    if (!props()?.detail && !props()?.gcp) args.push("--notify");
+    if (check) args.push("--check");
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec("/usr/bin/python3", args, { timeout: 75000 });
+        if (r.code === 0 && r.stdout.trim()) {
+          this.gcp = JSON.parse(r.stdout);
+          const n = this.gcp.notify;
+          if (n) notify({ ...n, action: { name: "workspace-status-env.gcp-login" } });
+        }
+      } catch {
+        // 前の値のまま
+      } finally {
+        this.gcpLoading = false;
+        cx.notify();
+      }
+    });
+  }
+
+  openGcp() {
+    this.gcpOverlay = openOverlay({ mod: "workspace-status-env", kind: "popup", width: 460, height: 236, at: "pointer", props: { detail: true, gcp: true, gcpData: this.gcp } });
   }
 
   refresh(cx) {
@@ -478,7 +543,89 @@ export default class WorkspaceStatusEnv extends View {
       .when(Boolean(b.compactText), (el) => el.child(div().text_color(t.dim).child(b.compactText)));
   }
 
+  renderGcp(_cx) {
+    const t = theme();
+    const p = props() ?? {};
+    const g = this.gcp;
+    const fmt = (e) => {
+      if (!e) return "—";
+      const d = new Date(e * 1000);
+      return `${d.getMonth() + 1}/${d.getDate()} ${hhmm(e)}`;
+    };
+    const res = { ok: ["✓ 取得できる", t.ansi2], reauth: ["✗ 再認証が必要", t.ansi1], error: ["? 確認できない", t.ansi3] };
+    const row = (id, k, v, color) => h_flex().id(id).h(22).gap(12).items_center()
+      .child(div().w(96).flex_none().text_color(t.dim).child(k))
+      .child(div().flex_1().min_w(0).truncate().text_color(color ?? t.foreground).child(v));
+    const btn = (id, label, tip, onClick) =>
+      div().id(id).px(8).h(22).flex().items_center().rounded(4).text_color(t.foreground).bg(t.foreground + "0d").cursor_pointer()
+        .hover((s) => s.bg(t.hover)).tooltip(tip).on_click(onClick).child(label);
+    const rows = [];
+    if (!g) rows.push(div().text_color(t.dim).child("取得中…"));
+    else if (g.state === "absent") rows.push(div().text_color(t.dim).child("gcloud が見つかりません"));
+    else {
+      rows.push(row("g-acct", "アカウント", g.account || "（未ログイン）"));
+      rows.push(row("g-state", "状態", g.text, gcpTone(t, g.state)));
+      rows.push(row("g-login", "ログイン", g.login_at ? `${fmt(g.login_at)}（${ago(g.login_at)}）` : "記録が見つかりません"));
+      if (g.expires_at) rows.push(row("g-exp", "切れる見込み", `${fmt(g.expires_at)}（セッション ${g.session_hours}h）`));
+      rows.push(row("g-gcloud", "gcloud", (res[g.gcloud] ?? ["—"])[0], (res[g.gcloud] ?? [])[1]));
+      rows.push(row("g-adc", "ADC", (res[g.adc] ?? ["—"])[0], (res[g.adc] ?? [])[1]));
+      if (g.detail) rows.push(div().text_size(11).text_color(t.dim).truncate().child(g.detail));
+    }
+    return v_flex()
+      .w_full()
+      .bg(t.popover)
+      .p(14)
+      .gap(10)
+      .font_family(mono())
+      .text_size(12.5)
+      .text_color(t.foreground)
+      .child(h_flex().gap(10).items_center()
+        .child(div().text_color(t.dim).child("Google Cloud"))
+        .child(div().flex_1().h(1).bg(t.border))
+        .when(Boolean(p.overlay), (el) => el.child(div().id("gcp-close").px(6).rounded(4).text_color(t.dim).cursor_pointer()
+          .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("閉じる (Esc)").on_click(() => closeOverlay(p.overlay)).child("✕"))))
+      .child(v_flex().gap(0).children(rows))
+      .child(h_flex().gap(8).items_center()
+        .when(Boolean(g && g.state !== "absent"), (el) => el.child(btn("gcp-login", "ログインし直す", g?.login_command ?? "", () => {
+          if (p.overlay) closeOverlay(p.overlay);
+          gcpLogin(g);
+        })))
+        .child(btn("gcp-check", this.gcpLoading ? "確認中…" : "今すぐ確認", "トークンを取って確かめる", (_e, cx) => this.refreshGcp(cx, true)))
+        .child(div().flex_1())
+        .child(div().text_size(11).text_color(t.dim).child(g?.checked_at ? `確認 ${hhmm(g.checked_at)}` : "")));
+  }
+
+  gcpChip(t) {
+    const g = this.gcp;
+    if (!g || g.state === "absent") return null;
+    const c = gcpTone(t, g.state);
+    const tip = [
+      `Google Cloud  ${g.account || "（未ログイン）"}`,
+      `  ${g.text}`,
+      ...(g.expires_at ? [`  切れる見込み ${hhmm(g.expires_at)}`] : []),
+      "クリックで詳細とログイン",
+    ].join("\n");
+    return h_flex()
+      .id("seg-gcp")
+      .pl(7)
+      .pr(8)
+      .h(20)
+      .gap(6)
+      .rounded(10)
+      .items_center()
+      .flex_none()
+      .bg(g.state === "expired" ? t.ansi1 + "26" : t.foreground + "0d")
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .tooltip(tip)
+      .on_click(() => this.openGcp())
+      .child(div().size(7).flex_none().rounded(4).bg(c))
+      .child(div().font_medium().text_color(t.foreground).child("GCP"))
+      .child(div().font_medium().text_color(g.state === "ok" ? t.dim : c).child(g.text));
+  }
+
   render(cx) {
+    if (props()?.gcp) return this.renderGcp(cx);
     if (props()?.detail) return this.renderDetail(cx);
 
     const t = theme();
@@ -488,6 +635,7 @@ export default class WorkspaceStatusEnv extends View {
     const label = (icon, text) => h_flex().gap(6).items_center().child(svg(`mods/workspace-chrome/${icon}.svg`).size(13)).child(text);
     // データの無いもの（使っていないアカウント等）はバーに出さない
     const segs = blocks(this.buildModel()).filter((b) => (b.compact ?? b.windows).length || b.compactText);
+    const gcp = this.gcpChip(t);
 
     return h_flex()
       .size_full()
@@ -509,6 +657,7 @@ export default class WorkspaceStatusEnv extends View {
           .child(`${list.length} agents`)
           .when(needs > 0, (el) => el.child(div().text_color(t.blocked).child(`· ${needs} needs you`))),
       )
+      .when(Boolean(gcp), (el) => el.child(div().w(1).h(12).bg(t.border)).child(gcp))
       .when(segs.length > 0, (el) =>
         el.child(div().w(1).h(12).bg(t.border)).child(
           h_flex()

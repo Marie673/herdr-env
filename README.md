@@ -78,7 +78,7 @@ TUI の `~/.config/herdr/config.toml`・ローカルプラグイン・`herdr` �
 | モデルの切り替え（Claude Code の `cmd+p`） | GUI では `cmd+p` がピッカー（検索）に取られる。代わりに `cmd+shift+m` でフォーカス中の agent のモデル選択を開く（`herdr/bin/agent-model.py`）。Claude Code には既定のキー `alt+p` を送る（下書きは残る）。Codex と Antigravity CLI はモデル選択のキーが無いので `/model` を打って Enter を押す。下書きの後ろに打つと下書きごと送ってしまうため、画面を読んで入力欄が空のときだけ打ち、下書きがあるとき・動作中・確認待ちのときは打たずに通知で知らせる |
 | issue-board（issue / PR 一覧） | 右パネル（Files / Changes のスタック）に mod `issues-env` の **Issues** を足す（下記）。タブバーの Issues ボタン（`herdr-app/tabs-env.py` が標準の tabs を複製して足す）か `cmd+shift+i` で出し入れする。TUI の fzf 版をターミナルで開くことはしない（GUI にはペイン幅を変えるコマンドが無く、一覧が画面の半分を取るため） |
 | `gwt`（素のシェル / `--task`） | `herdr-app do space.new`（既にそのワークツリーのスペースがあれば `tab.new`）で開き、Claude Code を起動する。`--task` の依頼文は最初のプロンプトとして渡す（GUI の `task` 引数はシェル経由の起動に届かないため、ファイル経由で引数にする）。`--title` を新しいスペースの名前にし、既にあるスペースは名前がフォルダ名のまま（人が付け直していない）ときだけ付け直す |
-| 利用量のバー（任意。TUI の usagebar の代わり） | `setup.sh --usage-bar` で入れる mod `workspace-status-env` が、下部のステータスバーに Claude（アカウントごと）/ Antigravity / Codex / Gemini CLI の残りを出す。クリックで詳細（枠ごとの残りとリセットまでの時間）、⊞ で右のペインに固定。値は `ai-usage-collect.py` が各ツールの手元の記録から集める（下記）。入れているときは `herdr-env-marks` のカードと `statusline.sh` の 5h / 7d は出さない |
+| 利用量のバー（任意。TUI の usagebar の代わり） | `setup.sh --usage-bar` で入れる mod `workspace-status-env` が、下部のステータスバーに Claude（アカウントごと）/ Antigravity / Codex / Gemini CLI の残りと、GCP の認証が切れるまでの時間を出す。クリックで詳細（枠ごとの残りとリセットまでの時間）、⊞ で右のペインに固定。値は `ai-usage-collect.py` が各ツールの手元の記録から集める（下記）。入れているときは `herdr-env-marks` のカードと `statusline.sh` の 5h / 7d は出さない |
 
 入れ方:
 
@@ -104,6 +104,19 @@ Herdr.app は既定で、install id 付きの1日分の集計（使っている 
 - Gemini CLI: 今日の `~/.gemini/tmp/*/chats/` のトークン数。AfterAgent フックで `ai-usage-collect.py --record-gemini` を呼ぶと最終更新の時刻も出る
 
 使っていないツールはバーに出ない。
+
+バーの左には **GCP（gcloud）の認証がいつ切れるか** も出す（`● GCP あと 23h`。残り1時間で黄、切れたら赤）。
+Google Workspace で「Google Cloud のセッションの長さ」（再認証の頻度）を設定している組織のアカウントは、ログインから決まった時間が
+過ぎるとリフレッシュトークンが使えなくなり `reauth is required` で止まる。この時間はログインした時刻から数えるので、
+定期的にトークンをリフレッシュしても延びない。そこで切れる時刻を見せ、切れる1時間前と切れたときに通知する（通知を押すとログインのタブが開く）。
+押すと詳細（アカウント、ログインした時刻、切れる見込み、gcloud / ADC で実際にトークンが取れるか）と「ログインし直す」「今すぐ確認」のボタン。
+値は `gcp-auth-status`（`herdr/bin/gcp-auth-status.py`）が出す。ターミナルから `gcp-auth-status` でも同じものが見られる（`--check` で今すぐ確かめる）。
+
+- ログインした時刻: gcloud の記録（`~/.config/gcloud/logs/` の `gcloud auth login` の "You are now logged in as"）。`credentials.db` が書き換わったときだけ読み足す
+- 有効か: `gcloud auth print-access-token` と `gcloud auth application-default print-access-token`。10分に1回まで（ログインし直した直後は今すぐ）
+- 設定は `~/.config/herdr-env/gcp.json`（どれも任意）: `session_hours`（切れるまでの見込み。既定 24、0 で見込みを出さない）、
+  `warn_minutes`（既定 60）、`login_command`（「ログインし直す」で新しいタブに打つコマンド。ログインシェルで打つのでエイリアスも書ける。既定 `gcloud auth login --update-adc`）、
+  `gcloud`（PATH に無いときの場所）、`enabled`（`false` でバーに出さない）。見込みの時刻を1時間以上過ぎても取れているアカウントは、見込みを使わず確認の結果だけで出す
 
 `setup.sh` は標準の `main` レイアウトを複製して `herdr-env` レイアウトを作り（Spaces 欄を `spaces-env`、Agents 欄を `agents-env`、
 タブバーを `tabs-env` に替え、右パネルに `issues-env` を足し、サイドバー下に `herdr-env-marks` を浮かべる）、それに切り替える。複製は Herdr の更新に追従しないので、
@@ -143,6 +156,7 @@ GUI はタイトルの同期を自前で持ち、ペインの ID も TUI と形�
 | `herdr/bin/herdr-wait.sh` | `~/.config/herdr/bin/herdr-wait.sh` + `~/.local/bin/herdr-wait` へ symlink |
 | `herdr/bin/herdr-gui.sh` | `~/.config/herdr/bin/herdr-gui.sh` + `~/.local/bin/herdr-gui` へ symlink（GUI 用） |
 | `herdr/bin/ai-usage-collect.py` | `~/.config/herdr/bin/ai-usage-collect.py`（GUI の利用量のバーが呼ぶ） |
+| `herdr/bin/gcp-auth-status.py` | `~/.config/herdr/bin/gcp-auth-status.py` + `~/.local/bin/gcp-auth-status` へ symlink（GUI の利用量のバーの GCP） |
 | `herdr-app/` | `herdr-app/setup.sh` が `~/.config/herdr-app/` に mod とレイアウトを作る（GUI 用、下の「Herdr の GUI で使う」） |
 | `herdr/bin/gh-ci-wait.sh` | `~/.config/herdr/bin/gh-ci-wait.sh` + `~/.local/bin/gh-ci-wait` へ symlink |
 | `herdr/bin/gwt-tasks.py` | `~/.config/herdr/bin/gwt-tasks.py` + `~/.local/bin/gwt-tasks` へ symlink |
