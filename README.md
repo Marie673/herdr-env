@@ -65,7 +65,7 @@ TUI の `~/.config/herdr/config.toml`・ローカルプラグイン・`herdr` �
 | 機能 | GUI での扱い |
 |---|---|
 | 今やっている操作の表示（`$act`） | 不要。herdr-core が Claude Code の状態と操作を自分で拾う |
-| `herdr-wait` / `gh-ci-wait` の ⏳ 外部待ち、Stop フックの 💬 要返答 | 印を hc のラベル（`herdr-env.wait` / `.since` / `.pid` / `.human`）に載せ、mod `herdr-env-marks` がサイドバー下にカードで出す。印が無いときカードは消える |
+| `herdr-wait` / `gh-ci-wait` の ⏳ 外部待ち、Stop フックの 💬 要返答 | 印を hc のラベル（`herdr-env.wait` / `.since` / `.pid` / `.human`）に載せ、mod `herdr-env-marks` がサイドバーの Agents の下の「待ち」欄に出す（押すとその agent へ移る）。印が無いときは「待っているものはありません」と出す |
 | agents 一覧を選んでいる Space だけにする（agent-view-space） | mod `agents-env`。標準の agents を `herdr-app do mod.clone` で複製し、`herdr-app/agents-env.py` が絞り込みを足す。見出しのフォルダのボタンか `cmd+shift+a` で「この Space / 全部」を切り替える |
 | `gwt`（agent ペインから） | `herdr-gui` が「このターンが終わったら、ワークツリーのスペースで同じ会話を `--resume` し、元のペインを閉じる」を予約し、Stop フック（`herdr-activity.sh`）が実行する。GUI はブランチをプロセスのディレクトリで判断するので、ペインを動かすだけにはしない。フォルダの信頼確認は TUI の gwt と同じく「Yes」に合わせたのを確かめてから通す。スペースの名前は `--title`、無ければ移す時点の Claude Code のセッションのタイトル（ターミナルのタイトル）にする |
 | Space ごとの agent の状態 | mod `spaces-env`。標準の Spaces 一覧は畳んだときしか状態を出さず、全体は Agents 欄で見る作り。Agents を絞るとほかの Space が見えなくなるので、各行の右端に状態を出す（動作中 = スピナー、要対応 = !、返事待ち = 💬、完了 = 点、外部待ち = ⏳）。`herdr-app/spaces-env.py` が標準の spaces を複製して書き換える |
@@ -119,7 +119,7 @@ Google Workspace で「Google Cloud のセッションの長さ」（再認証�
   `gcloud`（PATH に無いときの場所）、`enabled`（`false` でバーに出さない）。見込みの時刻を1時間以上過ぎても取れているアカウントは、見込みを使わず確認の結果だけで出す
 
 `setup.sh` は標準の `main` レイアウトを複製して `herdr-env` レイアウトを作り（Spaces 欄を `spaces-env`、Agents 欄を `agents-env`、
-タブバーを `tabs-env` に替え、右パネルに `issues-env` を足し、サイドバー下に `herdr-env-marks` を浮かべる）、それに切り替える。複製は Herdr の更新に追従しないので、
+タブバーを `tabs-env` に替え、右パネルに `issues-env` を足し、サイドバーの Agents の下に `herdr-env-marks` の「待ち」欄を足す）、それに切り替える。複製は Herdr の更新に追従しないので、
 Herdr を更新したら `setup.sh` をもう一度流す。標準に戻すときは `ctrl+shift+l`（レイアウト切り替え）で `main` を選ぶ。
 
 ### Issues パネル（GUI）
